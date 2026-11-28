@@ -5,6 +5,84 @@ import { createClient } from '@/lib/supabase/client'
 import { User } from '@supabase/supabase-js'
 import { useRouter } from 'next/navigation'
 
+// ─── Next-medicine countdown banner ─────────────────────
+function NextMedBanner({ medicines, logs }: { medicines: Medicine[]; logs: DoseLog[] }) {
+  const [now, setNow] = useState(new Date())
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 1000)
+    return () => clearInterval(t)
+  }, [])
+
+  const DAY_MAP_L = ['sun','mon','tue','wed','thu','fri','sat']
+  const todayKey = DAY_MAP_L[now.getDay()]
+  const today = now.toISOString().split('T')[0]
+  const nowMins = now.getHours() * 60 + now.getMinutes()
+
+  // Find next pending dose today
+  let next: { med: Medicine; time: string; minsAway: number } | null = null
+  for (const med of medicines.filter(m => m.active)) {
+    if (!med.days.includes(todayKey)) continue
+    for (const time of med.times) {
+      const [hh, mm] = time.split(':').map(Number)
+      const slotMins = hh * 60 + mm
+      const diff = slotMins - nowMins
+      if (diff > 0) {
+        const logged = logs.find(l => l.medicineId === med.id && l.date === today && l.time === time)
+        if (!logged && (!next || diff < next.minsAway)) {
+          next = { med, time, minsAway: diff }
+        }
+      }
+    }
+  }
+
+  if (!next) return null
+
+  const h = Math.floor(next.minsAway / 60)
+  const m = next.minsAway % 60
+  const countdownStr = h > 0 ? `${h}h ${m}m` : `${m}m`
+  const isUrgent = next.minsAway <= 15
+
+  return (
+    <div style={{
+      position: 'fixed', top: 0, left: '50%', transform: 'translateX(-50%)',
+      width: '100%', maxWidth: '480px', zIndex: 200,
+      background: isUrgent
+        ? 'linear-gradient(90deg, #DC2626, #EF4444)'
+        : 'linear-gradient(90deg, #5B21B6, #7C3AED)',
+      padding: '10px 18px',
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+      boxShadow: '0 2px 12px rgba(0,0,0,0.25)',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <span style={{ fontSize: '18px' }}>{isUrgent ? '⏰' : '💊'}</span>
+        <div>
+          <div style={{ fontSize: '12px', color: 'rgba(255,255,255,.7)', fontWeight: 600 }}>
+            {isUrgent ? 'COMING UP SOON' : 'NEXT DOSE'}
+          </div>
+          <div style={{ fontSize: '14px', fontWeight: 700, color: '#fff' }}>
+            {next.med.name}
+          </div>
+        </div>
+      </div>
+      <div style={{ textAlign: 'right' }}>
+        <div style={{
+          fontSize: '20px', fontWeight: 900, color: '#fff',
+          fontVariantNumeric: 'tabular-nums',
+        }}>
+          {countdownStr}
+        </div>
+        <div style={{ fontSize: '11px', color: 'rgba(255,255,255,.65)' }}>
+          {(() => {
+            const [hh, mm] = next!.time.split(':').map(Number)
+            return `${hh % 12 || 12}:${String(mm).padStart(2,'0')} ${hh < 12 ? 'AM' : 'PM'}`
+          })()}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ─── Types ──────────────────────────────────────────────
 interface Medicine {
   id: string
@@ -315,6 +393,9 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
   return (
     <div style={{ maxWidth: '480px', margin: '0 auto', boxShadow: '0 0 0 1px #E5E7EB', minHeight: '100vh', position: 'relative' }}>
 
+      {/* Next medicine countdown banner */}
+      <NextMedBanner medicines={medicines} logs={logs} />
+
       {/* Toast */}
       <div style={{
         position: 'fixed', top: '24px', left: '50%',
@@ -429,7 +510,7 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
           {/* Header */}
           <div style={{
             background: 'linear-gradient(135deg, #3B0764 0%, #7C3AED 100%)',
-            padding: '56px 24px 72px', position: 'relative',
+            padding: '92px 24px 72px', position: 'relative',
           }}>
             <div style={{
               content: '', position: 'absolute', bottom: '-1px', left: 0, right: 0,
