@@ -1,6 +1,8 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import MedBeatApp from '@/components/MedBeatApp'
+import { FREE_TRIAL_DAYS } from '@/lib/stripe'
+import type { PlanTier } from '@/lib/stripe'
 
 export default async function AppPage() {
   const supabase = await createClient()
@@ -14,9 +16,34 @@ export default async function AppPage() {
     .eq('id', user.id)
     .single()
 
-  const isPro = profile?.plan === 'pro' &&
-    profile?.subscription_status === 'active' &&
-    (profile?.plan_expires_at ? new Date(profile.plan_expires_at) > new Date() : true)
+  const rawPlan = profile?.plan || 'free'
+  const subStatus = profile?.subscription_status
+  const expiresAt = profile?.plan_expires_at
 
-  return <MedBeatApp user={user} profile={profile} isPro={isPro} />
+  const isActive = subStatus === 'active' || subStatus === 'trialing'
+  const notExpired = expiresAt ? new Date(expiresAt) > new Date() : true
+
+  const planTier: PlanTier =
+    (rawPlan === 'elite'        && isActive && notExpired) ? 'elite' :
+    (rawPlan === 'pro'          && isActive && notExpired) ? 'pro' :
+    (rawPlan === 'intermediate' && isActive && notExpired) ? 'intermediate' :
+    'free'
+
+  // Trial: starts the moment a profile row exists (created on first sign-in via trigger)
+  const trialStart = profile?.trial_started_at
+    ? new Date(profile.trial_started_at)
+    : new Date()
+  const daysSinceSignup = Math.floor((Date.now() - trialStart.getTime()) / 86_400_000)
+  const trialDaysLeft = Math.max(0, FREE_TRIAL_DAYS - daysSinceSignup)
+  const isTrialExpired = planTier === 'free' && daysSinceSignup >= FREE_TRIAL_DAYS
+
+  return (
+    <MedBeatApp
+      user={user}
+      profile={profile}
+      planTier={planTier}
+      trialDaysLeft={trialDaysLeft}
+      isTrialExpired={isTrialExpired}
+    />
+  )
 }

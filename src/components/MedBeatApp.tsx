@@ -5,6 +5,103 @@ import { createClient } from '@/lib/supabase/client'
 import { User } from '@supabase/supabase-js'
 import { useRouter } from 'next/navigation'
 
+// ─── Notification preference modal ──────────────────────
+type NotifPref = 'overlay' | 'notification'
+
+function NotifPreferenceModal({ onChoose }: { onChoose: (p: NotifPref) => void }) {
+  return (
+    <div style={{
+      position: 'fixed', inset: 0, background: 'rgba(0,0,0,.65)',
+      backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'flex-end',
+      justifyContent: 'center', zIndex: 10000, padding: '20px',
+    }}>
+      <div style={{
+        background: '#fff', borderRadius: '28px', padding: '32px 24px 28px',
+        width: '100%', maxWidth: '440px',
+        boxShadow: '0 -8px 60px rgba(0,0,0,.25)',
+        animation: 'slideUp .3s ease',
+      }}>
+        <style>{`@keyframes slideUp{from{transform:translateY(80px);opacity:0}to{transform:translateY(0);opacity:1}}`}</style>
+
+        <div style={{ textAlign: 'center', marginBottom: '24px' }}>
+          <div style={{ fontSize: '44px', marginBottom: '8px' }}>🔔</div>
+          <div style={{ fontSize: '20px', fontWeight: 800, color: '#1F2937' }}>
+            How should we remind you?
+          </div>
+          <div style={{ fontSize: '13px', color: '#6B7280', marginTop: '6px' }}>
+            Choose how MedBeat notifies you when it&apos;s medicine time
+          </div>
+        </div>
+
+        {/* Option A: Screen Overlay */}
+        <button onClick={() => onChoose('overlay')} style={{
+          display: 'flex', alignItems: 'flex-start', gap: '14px',
+          width: '100%', background: '#F5F3FF', border: '2px solid #DDD6FE',
+          borderRadius: '18px', padding: '18px 16px', marginBottom: '12px',
+          cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit',
+        }}>
+          <span style={{ fontSize: '30px', flexShrink: 0, marginTop: '2px' }}>🖥️</span>
+          <div>
+            <div style={{ fontSize: '15px', fontWeight: 800, color: '#5B21B6', marginBottom: '4px' }}>
+              Screen Overlay
+            </div>
+            <div style={{ fontSize: '12px', color: '#6B7280', lineHeight: '1.5' }}>
+              Live countdown banner stays <strong>on screen</strong> while app is open.
+              Works instantly — no extra permissions needed.
+            </div>
+            <div style={{
+              display: 'inline-flex', alignItems: 'center', gap: '4px',
+              background: '#FEF3C7', borderRadius: '6px', padding: '3px 8px',
+              marginTop: '8px', fontSize: '11px', fontWeight: 600, color: '#92400E',
+            }}>
+              🔋 Slightly more battery use
+            </div>
+          </div>
+        </button>
+
+        {/* Option B: Persistent Notification */}
+        <button onClick={async () => {
+          const perm = await Notification.requestPermission()
+          if (perm === 'granted') {
+            onChoose('notification')
+          } else {
+            // Browser denied — fall back gracefully to overlay
+            alert('Notification permission denied. Switching to screen overlay mode instead.')
+            onChoose('overlay')
+          }
+        }} style={{
+          display: 'flex', alignItems: 'flex-start', gap: '14px',
+          width: '100%', background: '#F0FDF4', border: '2px solid #BBF7D0',
+          borderRadius: '18px', padding: '18px 16px', marginBottom: '20px',
+          cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit',
+        }}>
+          <span style={{ fontSize: '30px', flexShrink: 0, marginTop: '2px' }}>🔔</span>
+          <div>
+            <div style={{ fontSize: '15px', fontWeight: 800, color: '#065F46', marginBottom: '4px' }}>
+              Persistent Notification
+            </div>
+            <div style={{ fontSize: '12px', color: '#6B7280', lineHeight: '1.5' }}>
+              System notification appears at medicine time and <strong>stays until you dismiss it</strong>.
+              Works even when app is in background or screen is off.
+            </div>
+            <div style={{
+              display: 'inline-flex', alignItems: 'center', gap: '4px',
+              background: '#DCFCE7', borderRadius: '6px', padding: '3px 8px',
+              marginTop: '8px', fontSize: '11px', fontWeight: 600, color: '#14532D',
+            }}>
+              ⚡ Battery efficient
+            </div>
+          </div>
+        </button>
+
+        <div style={{ fontSize: '11px', color: '#9CA3AF', textAlign: 'center' }}>
+          You can change this in settings anytime
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ─── Next-medicine countdown banner ─────────────────────
 function NextMedBanner({ medicines, logs }: { medicines: Medicine[]; logs: DoseLog[] }) {
   const [now, setNow] = useState(new Date())
@@ -115,13 +212,17 @@ interface Profile {
   plan_expires_at?: string
 }
 
+import type { PlanTier } from '@/lib/stripe'
+
 interface Props {
   user: User
   profile: Profile | null
-  isPro: boolean
+  planTier: PlanTier
+  trialDaysLeft: number
+  isTrialExpired: boolean
 }
 
-const FREE_MED_LIMIT = 3
+import { FREE_MED_LIMIT } from '@/lib/stripe'
 const CAT_EMOJI: Record<string, string> = {
   supplement: '🌿', multivitamin: '💊', antibiotic: '🧬',
   painkiller: '🩹', chronic: '❤️', other: '📦',
@@ -141,9 +242,21 @@ function fmtTime(t: string) {
 }
 
 // ─── Main App ───────────────────────────────────────────
-export default function MedBeatApp({ user, profile, isPro }: Props) {
+const TIER_BADGE: Record<PlanTier, string> = {
+  free: '', intermediate: 'INTERMEDIATE', pro: 'PRO', elite: 'ELITE 👑',
+}
+const TIER_COLOR: Record<PlanTier, string> = {
+  free: '', intermediate: '#93C5FD', pro: '#FCA5A5', elite: '#FDE68A',
+}
+
+export default function MedBeatApp({ user, profile, planTier, trialDaysLeft, isTrialExpired }: Props) {
   const router = useRouter()
   const supabase = createClient()
+
+  const canCloudSync = planTier !== 'free'
+  const canHistory = canCloudSync
+  const canStreaks = planTier === 'pro' || planTier === 'elite'
+  const canElite = planTier === 'elite'
 
   const [page, setPage] = useState<'dashboard'|'add-medicine'>('dashboard')
   const [tab, setTab] = useState<'today'|'medicines'|'stats'>('today')
@@ -153,7 +266,9 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
   const [toastVisible, setToastVisible] = useState(false)
   const [notif, setNotif] = useState<{med: Medicine, time: string, date: string} | null>(null)
   const [showProModal, setShowProModal] = useState(false)
-  const [checkoutLoading, setCheckoutLoading] = useState(false)
+  const [notifPref, setNotifPref] = useState<NotifPref | null>(null)
+  const [showNotifPrefModal, setShowNotifPrefModal] = useState(false)
+  const swRef = useRef<ServiceWorkerRegistration | null>(null)
 
   // Add medicine form state
   const [mName, setMName] = useState('')
@@ -167,14 +282,77 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
   const [addErr, setAddErr] = useState('')
   const loopRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
+  // ── Notification preference init ─────────────────────
+  useEffect(() => {
+    const saved = localStorage.getItem('medbeat_notif_pref') as NotifPref | null
+    if (saved === 'overlay' || saved === 'notification') {
+      setNotifPref(saved)
+    } else {
+      setShowNotifPrefModal(true)
+    }
+  }, [])
+
+  function handleNotifPrefChosen(pref: NotifPref) {
+    localStorage.setItem('medbeat_notif_pref', pref)
+    setNotifPref(pref)
+    setShowNotifPrefModal(false)
+  }
+
+  // ── Service Worker registration + dose scheduling ────
+  useEffect(() => {
+    if (notifPref !== 'notification') return
+    if (!('serviceWorker' in navigator)) return
+
+    async function registerAndSchedule() {
+      try {
+        const reg = await navigator.serviceWorker.register('/sw.js')
+        swRef.current = reg
+        await navigator.serviceWorker.ready
+
+        // Listen for SW → app messages (e.g. "took" button on notification)
+        navigator.serviceWorker.addEventListener('message', (e) => {
+          if (e.data?.type === 'LOG_DOSE') {
+            const { medicineId, time, date, status } = e.data
+            logDose(medicineId, time, status)
+            void date // consumed
+          }
+        })
+
+        scheduleSW(reg)
+      } catch {}
+    }
+
+    registerAndSchedule()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notifPref])
+
+  // Re-schedule when medicines/logs change (keeps SW in sync)
+  useEffect(() => {
+    if (notifPref === 'notification' && swRef.current) {
+      scheduleSW(swRef.current)
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [medicines, logs, notifPref])
+
+  function scheduleSW(reg: ServiceWorkerRegistration) {
+    const worker = reg.active || reg.installing || reg.waiting
+    if (!worker) return
+    worker.postMessage({
+      type: 'SCHEDULE_DOSES',
+      medicines,
+      logs,
+    })
+  }
+
   // ── Load data ────────────────────────────────────────
   useEffect(() => {
-    if (isPro) {
+    if (canCloudSync) {
       loadFromCloud()
     } else {
       loadFromLocal()
     }
-  }, [isPro])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canCloudSync])
 
   function loadFromLocal() {
     try {
@@ -202,7 +380,7 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
   }
 
   function saveLocal(meds: Medicine[], logData: DoseLog[]) {
-    if (!isPro) localStorage.setItem('medbeat_v1', JSON.stringify({ medicines: meds, logs: logData }))
+    if (!canCloudSync) localStorage.setItem('medbeat_v1', JSON.stringify({ medicines: meds, logs: logData }))
   }
 
   // ── Notifications loop ───────────────────────────────
@@ -213,6 +391,7 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
     checkNotif()
     loopRef.current = setInterval(checkNotif, 30_000)
     return () => { if (loopRef.current) clearInterval(loopRef.current) }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [medicines, logs])
 
   const checkNotif = useCallback(() => {
@@ -267,7 +446,7 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
     setLogs(newLogs)
     saveLocal(newMeds, newLogs)
 
-    if (isPro) {
+    if (canCloudSync) {
       await supabase.from('dose_logs').upsert({
         user_id: user.id, medicine_id: medId, date: today, time, status,
       }, { onConflict: 'medicine_id,date,time' })
@@ -292,7 +471,7 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
     const times = (['morning','afternoon','night'] as const).filter(s => mSlots[s]).map(s => mTimes[s])
     if (!times.length) { setAddErr('Enable at least one time slot.'); return }
 
-    if (!isPro && medicines.filter(m => m.active).length >= FREE_MED_LIMIT) {
+    if (planTier === 'free' && medicines.filter(m => m.active).length >= FREE_MED_LIMIT) {
       setShowProModal(true)
       return
     }
@@ -309,7 +488,7 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
     setMedicines(newMeds)
     saveLocal(newMeds, logs)
 
-    if (isPro) {
+    if (canCloudSync) {
       await supabase.from('medicines').insert({
         id: med.id, user_id: user.id, name: med.name, nickname: med.nickname,
         category: med.category, count: med.count, consumed: 0,
@@ -335,12 +514,8 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
     router.push('/')
   }
 
-  async function goToPricing() {
-    setCheckoutLoading(true)
-    const res = await fetch('/api/stripe/checkout', { method: 'POST' })
-    const data = await res.json()
-    if (data.url) window.location.href = data.url
-    else setCheckoutLoading(false)
+  function goToPricing() {
+    router.push('/pricing')
   }
 
   // ── Today items ───────────────────────────────────────
@@ -393,8 +568,15 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
   return (
     <div style={{ maxWidth: '480px', margin: '0 auto', boxShadow: '0 0 0 1px #E5E7EB', minHeight: '100vh', position: 'relative' }}>
 
-      {/* Next medicine countdown banner */}
-      <NextMedBanner medicines={medicines} logs={logs} />
+      {/* Notification preference first-launch modal */}
+      {showNotifPrefModal && (
+        <NotifPreferenceModal onChoose={handleNotifPrefChosen} />
+      )}
+
+      {/* Next medicine countdown banner — only in overlay mode */}
+      {notifPref === 'overlay' && (
+        <NextMedBanner medicines={medicines} logs={logs} />
+      )}
 
       {/* Toast */}
       <div style={{
@@ -451,6 +633,74 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
         </div>
       )}
 
+      {/* Trial expired — full-screen plan picker */}
+      {isTrialExpired && (
+        <div style={{
+          position: 'fixed', inset: 0, background: 'rgba(0,0,0,.85)',
+          backdropFilter: 'blur(10px)', display: 'flex', flexDirection: 'column',
+          alignItems: 'center', justifyContent: 'flex-end',
+          zIndex: 10100, padding: '0',
+        }}>
+          <div style={{
+            background: '#F9FAFB', borderRadius: '32px 32px 0 0',
+            width: '100%', maxWidth: '480px',
+            padding: '28px 20px 48px', maxHeight: '90vh', overflowY: 'auto',
+          }}>
+            <div style={{ textAlign: 'center', marginBottom: '20px' }}>
+              <div style={{ fontSize: '44px', marginBottom: '8px' }}>⏰</div>
+              <div style={{ fontSize: '20px', fontWeight: 800, color: '#1F2937', marginBottom: '6px' }}>
+                Your 2-month free trial has ended
+              </div>
+              <div style={{ fontSize: '13px', color: '#6B7280' }}>
+                Choose a plan to keep tracking your medicines
+              </div>
+            </div>
+
+            {([
+              { plan: 'intermediate' as const, cents: 299, badge: '🌱', label: 'Intermediate', color: '#2563EB',
+                perks: ['Unlimited medicines', 'Cloud sync', '30-day history'] },
+              { plan: 'pro' as const, cents: 499, badge: '⚡', label: 'Pro', color: '#7C3AED',
+                perks: ['Everything + streaks', 'PDF report', 'Family (2)'], popular: true },
+              { plan: 'elite' as const, cents: 999, badge: '👑', label: 'Elite', color: '#D97706',
+                perks: ['AI reminders', 'Interaction checker', 'WhatsApp SMS'] },
+            ]).map(t => (
+              <div key={t.plan} style={{
+                background: t.popular ? `linear-gradient(135deg, #3B0764, #7C3AED)` : '#fff',
+                borderRadius: '16px', padding: '16px 18px', marginBottom: '10px',
+                display: 'flex', alignItems: 'center', gap: '14px',
+                boxShadow: t.popular ? '0 8px 32px rgba(124,58,237,.35)' : '0 2px 12px rgba(0,0,0,.07)',
+                cursor: 'pointer', border: t.popular ? '2px solid transparent' : '2px solid #E5E7EB',
+              }} onClick={() => router.push(`/pricing`)}>
+                <span style={{ fontSize: '28px', flexShrink: 0 }}>{t.badge}</span>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: '15px', fontWeight: 800, color: t.popular ? '#fff' : t.color, marginBottom: '3px' }}>
+                    {t.label} · <span style={{ fontWeight: 900 }}>${(t.cents / 100).toFixed(2)}/mo</span>
+                  </div>
+                  <div style={{ fontSize: '12px', color: t.popular ? 'rgba(255,255,255,.7)' : '#6B7280' }}>
+                    {t.perks.join(' · ')}
+                  </div>
+                </div>
+                <span style={{ fontSize: '18px', color: t.popular ? 'rgba(255,255,255,.8)' : '#6B7280' }}>›</span>
+              </div>
+            ))}
+
+            <button
+              onClick={() => router.push('/pricing')}
+              style={{
+                width: '100%', background: '#1F2937', color: '#fff',
+                border: 'none', borderRadius: '14px', padding: '15px',
+                fontSize: '16px', fontWeight: 700, cursor: 'pointer', marginTop: '8px',
+              }}
+            >
+              See all plans + upfront discounts →
+            </button>
+            <div style={{ textAlign: 'center', marginTop: '14px', fontSize: '12px', color: '#9CA3AF' }}>
+              Your data is safe — it will be there when you upgrade
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Pro upgrade modal */}
       {showProModal && (
         <div style={{
@@ -462,34 +712,41 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
             background: '#fff', borderRadius: '24px', padding: '32px 28px',
             width: '100%', maxWidth: '380px', textAlign: 'center',
           }}>
-            <div style={{ fontSize: '52px', marginBottom: '12px' }}>💊</div>
-            <div style={{ fontSize: '22px', fontWeight: 800, color: '#1F2937', marginBottom: '8px' }}>
-              You&apos;ve hit the free limit
+            <div style={{ fontSize: '44px', marginBottom: '10px' }}>💊</div>
+            <div style={{ fontSize: '20px', fontWeight: 800, color: '#1F2937', marginBottom: '6px' }}>
+              Free limit: 3 medicines
             </div>
-            <div style={{ fontSize: '14px', color: '#6B7280', marginBottom: '24px' }}>
-              Free plan supports up to 3 medicines. Upgrade to Pro for unlimited medicines, cloud sync, adherence history, and streaks.
+            <div style={{ fontSize: '13px', color: '#6B7280', marginBottom: '20px' }}>
+              Upgrade for unlimited medicines, cloud sync, history and more.
             </div>
-            <div style={{
-              background: 'linear-gradient(135deg, #F5F3FF, #FCE7F3)',
-              borderRadius: '14px', padding: '16px', marginBottom: '20px',
-            }}>
-              <div style={{ fontSize: '28px', fontWeight: 900, color: '#7C3AED' }}>$1</div>
-              <div style={{ fontSize: '12px', color: '#6B7280' }}>billed every 2 months · ~$0.50/mo</div>
-              <div style={{ fontSize: '11px', color: '#9CA3AF', marginTop: '4px' }}>
-                Early-bird price. Locked in forever.
-              </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '8px', marginBottom: '18px' }}>
+              {([
+                { label: 'Intermediate', price: '$2.99', color: '#2563EB' },
+                { label: 'Pro', price: '$4.99', color: '#7C3AED' },
+                { label: 'Elite 👑', price: '$9.99', color: '#D97706' },
+              ]).map(t => (
+                <div key={t.label} style={{
+                  background: '#F9FAFB', border: `2px solid ${t.color}30`,
+                  borderRadius: '12px', padding: '12px 8px', textAlign: 'center',
+                }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: t.color, marginBottom: '4px' }}>{t.label}</div>
+                  <div style={{ fontSize: '16px', fontWeight: 900, color: '#1F2937' }}>{t.price}</div>
+                  <div style={{ fontSize: '10px', color: '#9CA3AF' }}>/month</div>
+                </div>
+              ))}
             </div>
+
             <button
               onClick={goToPricing}
-              disabled={checkoutLoading}
               style={{
                 width: '100%', background: 'linear-gradient(135deg, #7C3AED, #EC4899)',
-                color: '#fff', border: 'none', borderRadius: '50px', padding: '15px',
-                fontSize: '16px', fontWeight: 700, cursor: checkoutLoading ? 'not-allowed' : 'pointer',
-                fontFamily: 'inherit', marginBottom: '12px',
+                color: '#fff', border: 'none', borderRadius: '12px', padding: '14px',
+                fontSize: '15px', fontWeight: 700, cursor: 'pointer',
+                fontFamily: 'inherit', marginBottom: '10px',
               }}
             >
-              {checkoutLoading ? 'Redirecting...' : 'Upgrade to Pro →'}
+              See all plans + bulk discounts →
             </button>
             <button
               onClick={() => setShowProModal(false)}
@@ -526,12 +783,19 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
                 </div>
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                {isPro && (
+                {planTier !== 'free' && TIER_BADGE[planTier] && (
                   <div style={{
                     background: 'rgba(255,255,255,.18)', borderRadius: '50px',
                     padding: '4px 10px', fontSize: '11px', fontWeight: 700,
-                    color: '#FCA5A5', border: '1px solid rgba(255,255,255,.25)',
-                  }}>PRO</div>
+                    color: TIER_COLOR[planTier], border: '1px solid rgba(255,255,255,.25)',
+                  }}>{TIER_BADGE[planTier]}</div>
+                )}
+                {planTier === 'free' && trialDaysLeft <= 14 && !isTrialExpired && (
+                  <div style={{
+                    background: '#FEF3C7', borderRadius: '50px',
+                    padding: '4px 10px', fontSize: '10px', fontWeight: 700,
+                    color: '#92400E',
+                  }}>{trialDaysLeft}d left</div>
                 )}
                 <button
                   onClick={handleSignOut}
@@ -642,7 +906,7 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
                   <>
                     <div style={{ fontSize: '17px', fontWeight: 700, color: '#1F2937', margin: '20px 0 12px' }}>
                       My Medicines
-                      {!isPro && <span style={{ fontSize: '12px', fontWeight: 500, color: '#9CA3AF', marginLeft: '8px' }}>{activeMeds.length}/{FREE_MED_LIMIT} free</span>}
+                      {planTier === 'free' && <span style={{ fontSize: '12px', fontWeight: 500, color: '#9CA3AF', marginLeft: '8px' }}>{activeMeds.length}/{FREE_MED_LIMIT} free</span>}
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px' }}>
                       {activeMeds.map(med => {
@@ -656,10 +920,10 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
                             background: '#fff', borderRadius: '16px', padding: '16px',
                             boxShadow: '0 4px 24px rgba(0,0,0,0.07)', cursor: 'pointer',
                             position: 'relative', overflow: 'hidden',
-                            border: isLow && isPro ? '2px solid #FCD34D' : '2px solid transparent',
+                            border: isLow && canHistory ? '2px solid #FCD34D' : '2px solid transparent',
                           }}>
                             <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '4px', background: color }} />
-                            {isLow && isPro && <div style={{ position: 'absolute', top: '8px', right: '8px', fontSize: '14px' }}>⚠️</div>}
+                            {isLow && canHistory && <div style={{ position: 'absolute', top: '8px', right: '8px', fontSize: '14px' }}>⚠️</div>}
                             <div style={{ fontSize: '28px', marginBottom: '10px' }}>{CAT_EMOJI[med.category]}</div>
                             <div style={{ fontSize: '14px', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{med.name}</div>
                             <div style={{ fontSize: '10px', color: '#6B7280', textTransform: 'uppercase', letterSpacing: '.5px', marginBottom: '10px' }}>{med.category}</div>
@@ -698,61 +962,104 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
                       <div><div style={{ fontSize: '32px', fontWeight: 800, color: '#7C3AED' }}>{adherence}%</div><div style={{ fontSize: '12px', color: '#6B7280' }}>Adherence</div></div>
                     </div>
 
-                    {!isPro && (
+                    {!canHistory && (
                       <div style={{
                         background: 'linear-gradient(135deg, #F5F3FF, #FCE7F3)',
-                        borderRadius: '16px', padding: '20px', marginTop: '16px',
-                        textAlign: 'center',
+                        borderRadius: '16px', padding: '20px', marginTop: '16px', textAlign: 'center',
                       }}>
                         <div style={{ fontSize: '20px', marginBottom: '8px' }}>📊</div>
                         <div style={{ fontSize: '15px', fontWeight: 700, color: '#5B21B6', marginBottom: '6px' }}>
-                          Full history is a Pro feature
+                          History unlocks at Intermediate+
                         </div>
                         <div style={{ fontSize: '13px', color: '#6B7280', marginBottom: '16px' }}>
-                          7-day and 30-day adherence charts, streaks, and trends.
+                          30-day adherence, streaks (Pro+), and PDF reports (Pro+).
                         </div>
-                        <button
-                          onClick={goToPricing}
-                          style={{
-                            background: 'linear-gradient(135deg, #7C3AED, #EC4899)',
-                            color: '#fff', border: 'none', borderRadius: '50px',
-                            padding: '10px 24px', fontSize: '14px', fontWeight: 700,
-                            cursor: 'pointer', fontFamily: 'inherit',
-                          }}
-                        >
-                          Upgrade · $1 / 2 months →
+                        <button onClick={goToPricing} style={{
+                          background: 'linear-gradient(135deg, #7C3AED, #EC4899)',
+                          color: '#fff', border: 'none', borderRadius: '50px',
+                          padding: '10px 24px', fontSize: '14px', fontWeight: 700,
+                          cursor: 'pointer', fontFamily: 'inherit',
+                        }}>
+                          See plans from $2.99/mo →
                         </button>
+                      </div>
+                    )}
+                    {canHistory && !canStreaks && (
+                      <div style={{
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                        padding: '10px 14px', marginTop: '10px',
+                        borderRadius: '10px', background: '#F9FAFB',
+                        border: '1px solid #E5E7EB',
+                      }}>
+                        <span style={{ fontSize: '12px', color: '#9CA3AF' }}>
+                          🔥 Streaks & PDF reports available in Pro
+                        </span>
+                        <button onClick={goToPricing} style={{
+                          background: 'none', border: 'none', color: '#7C3AED',
+                          fontSize: '12px', fontWeight: 700, cursor: 'pointer', padding: 0,
+                        }}>View →</button>
+                      </div>
+                    )}
+                    {canElite && (
+                      <div style={{
+                        background: 'linear-gradient(135deg, #FFFBEB, #FEF3C7)',
+                        borderRadius: '16px', padding: '16px', marginTop: '12px',
+                      }}>
+                        <div style={{ fontSize: '14px', fontWeight: 700, color: '#78350F', marginBottom: '8px' }}>
+                          👑 Elite Features
+                        </div>
+                        {[
+                          '🤖 AI adaptive reminders — coming next update',
+                          '⚠️ Interaction checker — coming next update',
+                          '📸 Prescription scan — coming next update',
+                        ].map(f => (
+                          <div key={f} style={{ fontSize: '12px', color: '#92400E', padding: '3px 0' }}>{f}</div>
+                        ))}
                       </div>
                     )}
                   </>
                 )}
 
-                {/* Upgrade banner for free users */}
-                {!isPro && tab === 'today' && activeMeds.length >= FREE_MED_LIMIT && (
+                {/* Upgrade banner for free users near/at limit */}
+                {planTier === 'free' && tab === 'today' && activeMeds.length >= FREE_MED_LIMIT && (
                   <div style={{
                     background: 'linear-gradient(135deg, #5B21B6, #7C3AED)',
-                    borderRadius: '16px', padding: '16px 20px', marginTop: '16px',
+                    borderRadius: '16px', padding: '14px 18px', marginTop: '16px',
                     display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px',
                   }}>
                     <div>
-                      <div style={{ fontSize: '14px', fontWeight: 700, color: '#fff', marginBottom: '2px' }}>
-                        Pro — $1 / 2 months
+                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#fff', marginBottom: '2px' }}>
+                        Unlimited meds from $2.99/mo
                       </div>
-                      <div style={{ fontSize: '12px', color: 'rgba(255,255,255,.7)' }}>
-                        Unlimited meds · Cloud sync · History
+                      <div style={{ fontSize: '11px', color: 'rgba(255,255,255,.7)' }}>
+                        Cloud sync · History · 30% off annual
                       </div>
                     </div>
-                    <button
-                      onClick={goToPricing}
-                      style={{
-                        background: '#fff', color: '#7C3AED', border: 'none',
-                        borderRadius: '50px', padding: '8px 16px',
-                        fontSize: '13px', fontWeight: 700, cursor: 'pointer',
-                        fontFamily: 'inherit', flexShrink: 0,
-                      }}
-                    >
+                    <button onClick={goToPricing} style={{
+                      background: '#fff', color: '#7C3AED', border: 'none',
+                      borderRadius: '50px', padding: '8px 14px',
+                      fontSize: '12px', fontWeight: 700, cursor: 'pointer',
+                      flexShrink: 0,
+                    }}>
                       Upgrade
                     </button>
+                  </div>
+                )}
+                {/* Trial countdown warning banner */}
+                {planTier === 'free' && trialDaysLeft > 0 && trialDaysLeft <= 14 && tab === 'today' && (
+                  <div style={{
+                    background: '#FEF3C7', border: '1px solid #FCD34D',
+                    borderRadius: '14px', padding: '12px 16px', marginTop: '12px',
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                  }}>
+                    <div style={{ fontSize: '13px', color: '#92400E', fontWeight: 600 }}>
+                      ⏳ {trialDaysLeft} day{trialDaysLeft !== 1 ? 's' : ''} left in free trial
+                    </div>
+                    <button onClick={goToPricing} style={{
+                      background: '#D97706', color: '#fff', border: 'none',
+                      borderRadius: '8px', padding: '6px 12px', fontSize: '12px',
+                      fontWeight: 700, cursor: 'pointer',
+                    }}>Upgrade</button>
                   </div>
                 )}
               </>
@@ -822,7 +1129,7 @@ export default function MedBeatApp({ user, profile, isPro }: Props) {
               }}
             >←</button>
             <span style={{ fontSize: '20px', fontWeight: 800, color: '#1F2937' }}>Add Medicine</span>
-            {!isPro && (
+            {planTier === 'free' && (
               <span style={{ fontSize: '12px', color: '#9CA3AF', marginLeft: 'auto' }}>
                 {activeMeds.length}/{FREE_MED_LIMIT} used
               </span>

@@ -25,16 +25,17 @@ export async function POST(request: Request) {
   switch (event.type) {
     case 'customer.subscription.created':
     case 'customer.subscription.updated': {
-      const sub = event.data.object as Stripe.Subscription & { current_period_end: number }
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const sub = event.data.object as any
       const userId = sub.metadata?.supabase_user_id
       if (!userId) break
       const isActive = sub.status === 'active' || sub.status === 'trialing'
+      const plan = sub.metadata?.plan || 'intermediate'
       await updateUser(userId, {
-        plan: isActive ? 'pro' : 'free',
+        plan: isActive ? plan : 'free',
         stripe_subscription_id: sub.id,
         subscription_status: sub.status,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        plan_expires_at: new Date((sub as any).current_period_end * 1000).toISOString(),
+        plan_expires_at: new Date(sub.current_period_end * 1000).toISOString(),
       })
       break
     }
@@ -42,13 +43,19 @@ export async function POST(request: Request) {
       const sub = event.data.object as Stripe.Subscription
       const userId = sub.metadata?.supabase_user_id
       if (!userId) break
-      await updateUser(userId, { plan: 'free', subscription_status: 'canceled', plan_expires_at: null })
+      await updateUser(userId, {
+        plan: 'free',
+        subscription_status: 'canceled',
+        plan_expires_at: null,
+      })
       break
     }
     case 'invoice.payment_failed': {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const invoice = event.data.object as any
-      const subId = typeof invoice.subscription === 'string' ? invoice.subscription : invoice.subscription?.id
+      const subId = typeof invoice.subscription === 'string'
+        ? invoice.subscription
+        : invoice.subscription?.id
       if (subId) {
         const sub = await stripe.subscriptions.retrieve(subId)
         const userId = sub.metadata?.supabase_user_id
