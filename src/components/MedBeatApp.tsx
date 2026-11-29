@@ -212,7 +212,7 @@ interface Profile {
   plan_expires_at?: string
 }
 
-import type { PlanTier } from '@/lib/stripe'
+import type { PlanTier } from '@/lib/stripe-config'
 
 interface Props {
   user: User
@@ -222,7 +222,7 @@ interface Props {
   isTrialExpired: boolean
 }
 
-import { FREE_MED_LIMIT } from '@/lib/stripe'
+import { FREE_MED_LIMIT } from '@/lib/stripe-config'
 const CAT_EMOJI: Record<string, string> = {
   supplement: '🌿', multivitamin: '💊', antibiotic: '🧬',
   painkiller: '🩹', chronic: '❤️', other: '📦',

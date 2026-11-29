@@ -4,8 +4,8 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   PLAN_BASES, PLAN_FEATURES, computePrice, DISCOUNTS,
-} from '@/lib/stripe'
-import type { PlanName, BillingPeriod } from '@/lib/stripe'
+} from '@/lib/stripe-config'
+import type { PlanName, BillingPeriod } from '@/lib/stripe-config'
 
 const PERIODS: BillingPeriod[] = [1, 3, 6, 12]
 const PERIOD_UI: Record<BillingPeriod, string> = { 1: '1 mo', 3: '3 mo', 6: '6 mo', 12: '1 yr' }
